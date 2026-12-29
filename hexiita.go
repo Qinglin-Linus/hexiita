@@ -393,7 +393,15 @@ func download(dir string, articleImage *ArticleImage) (*ArticleImage, error) {
 		return articleImage, nil
 	}
 
-	if articleImage.MaxWidthPx != 0 && ext != ".svg" { // svg の場合はresize不要
+	if ext == ".gif" && sniffExt(img) == ext {
+		// image.Decode は先頭フレームしか返さないので、縮小するとアニメーションが消える (#43)。
+		// フレームではなくキャンバスの寸法を読み、本文もサムネイルも原本を使う。
+		cfg, err := gif.DecodeConfig(bytes.NewReader(img))
+		if err != nil {
+			return nil, fmt.Errorf("read GIF dimensions: %w", err)
+		}
+		articleImage.Width, articleImage.Height = cfg.Width, cfg.Height
+	} else if articleImage.MaxWidthPx != 0 && ext != ".svg" { // svg の場合はresize不要
 		// resize target
 		imgSrc, _, err := image.Decode(bytes.NewBuffer(img))
 		if err != nil {
@@ -425,8 +433,6 @@ func download(dir string, articleImage *ArticleImage) (*ArticleImage, error) {
 				return articleImage, jpeg.Encode(file, resizedImg, &jpeg.Options{Quality: 90})
 			} else if ext == ".png" {
 				return articleImage, png.Encode(file, resizedImg)
-			} else if ext == ".gif" {
-				return articleImage, gif.Encode(file, resizedImg, &gif.Options{})
 			} else {
 				fmt.Fprintf(os.Stderr, "unknown extention: %s\n", articleImage.FileName)
 			}

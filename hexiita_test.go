@@ -2,6 +2,13 @@ package main
 
 import (
 	"bytes"
+	"image"
+	"image/color"
+	"image/gif"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -117,5 +124,78 @@ func TestExtractImageURLMarkdownInline(t *testing.T) {
 	}
 	if got.Prefix != "| " || got.Suffix != " | x |" || got.URL != "https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/1/abc.png" {
 		t.Errorf("prefix=%q suffix=%q url=%q", got.Prefix, got.Suffix, got.URL)
+	}
+}
+
+func serveImage(t *testing.T, data []byte) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(data)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestDownloadPreservesAnimatedGIF(t *testing.T) {
+	// 先頭フレームはキャンバスの一部だけだが、本文の縮小上限よりも大きい。
+	const width, height = MaxImageWidth + 2, 20
+	palette := color.Palette{color.Black, color.White}
+	first := image.NewPaletted(image.Rect(0, 0, width-1, 12), palette)
+	second := image.NewPaletted(image.Rect(0, 0, width, height), palette)
+	second.SetColorIndex(0, 0, 1)
+	var src bytes.Buffer
+	if err := gif.EncodeAll(&src, &gif.GIF{
+		Config:    image.Config{Width: width, Height: height},
+		Image:     []*image.Paletted{first, second},
+		Delay:     []int{10, 20},
+		LoopCount: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	img, err := download(dir, &ArticleImage{
+		URL:        serveImage(t, src.Bytes()),
+		FileName:   "demo.png",
+		MaxWidthPx: MaxImageWidth,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Width != width || img.Height != height {
+		t.Errorf("GIF の寸法 = %dx%d, 期待 %dx%d", img.Width, img.Height, width, height)
+	}
+	if err := downloadWithThumbnail(dir, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"demo.gif", "thumbnail.gif"} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, src.Bytes()) {
+			t.Errorf("%s: アニメーション GIF が原本と異なる", name)
+		}
+	}
+}
+
+func TestDownloadNonGIFWithGIFExtension(t *testing.T) {
+	// 中身を判定できないときは、拡張子が .gif でも従来どおり原本を保存する。
+	src := []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	dir := t.TempDir()
+	_, err := download(dir, &ArticleImage{
+		URL:        serveImage(t, src),
+		FileName:   "icon.gif",
+		MaxWidthPx: MaxImageWidth,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "icon.gif"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, src) {
+		t.Error("GIF 以外の原本が書き換わった")
 	}
 }
