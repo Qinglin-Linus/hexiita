@@ -179,6 +179,22 @@ func TestDownloadPreservesAnimatedGIF(t *testing.T) {
 	}
 }
 
+func TestDownloadRejectsGIFWithoutFrame(t *testing.T) {
+	// 寸法は読めるが、先頭フレームがない GIF。
+	header := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00")
+	if _, err := gif.DecodeConfig(bytes.NewReader(header)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := download(t.TempDir(), &ArticleImage{
+		URL:        serveImage(t, header),
+		FileName:   "incomplete.gif",
+		MaxWidthPx: MaxImageWidth,
+	})
+	if err == nil {
+		t.Error("先頭フレームがない GIF でエラーにならなかった")
+	}
+}
+
 func TestDownloadNonGIFWithGIFExtension(t *testing.T) {
 	// 中身を判定できないときは、拡張子が .gif でも従来どおり原本を保存する。
 	src := []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)

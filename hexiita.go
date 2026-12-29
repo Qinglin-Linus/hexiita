@@ -396,6 +396,12 @@ func download(dir string, articleImage *ArticleImage) (*ArticleImage, error) {
 	if ext == ".gif" && sniffExt(img) == ext {
 		// image.Decode は先頭フレームしか返さないので、縮小するとアニメーションが消える (#43)。
 		// フレームではなくキャンバスの寸法を読み、本文もサムネイルも原本を使う。
+		// これまで縮小対象だった画像は、先頭フレームが読めることも確認する。
+		if articleImage.MaxWidthPx != 0 {
+			if _, err := gif.Decode(bytes.NewReader(img)); err != nil {
+				return nil, fmt.Errorf("read GIF frame: %w", err)
+			}
+		}
 		cfg, err := gif.DecodeConfig(bytes.NewReader(img))
 		if err != nil {
 			return nil, fmt.Errorf("read GIF dimensions: %w", err)
